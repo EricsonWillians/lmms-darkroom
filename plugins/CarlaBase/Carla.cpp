@@ -45,6 +45,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMdiArea>
+#include <QMenu>
+#include <QAction>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
@@ -150,6 +152,26 @@ static const char* host_ui_save_file(NativeHostHandle, bool isDir, const char* t
     return retStr.isEmpty() ? nullptr : retStr.constData();
 }
 
+#if defined(DARKROOM_CARLA_EDITOR_API)
+// Carla callbacks can arrive from bridge or audio threads. Deliver editor
+// state changes on the Qt thread without blocking the callback.
+static void host_editor_callback(void* ptr, EngineCallbackOpcode action, uint pluginId,
+                                 int value1, int, int, float value, const char*)
+{
+    auto* const instrument = static_cast<CarlaInstrument*>(ptr);
+    if (action == CarlaBackend::ENGINE_CALLBACK_UI_STATE_CHANGED)
+        QMetaObject::invokeMethod(instrument, "pluginEditorStateChanged",
+                                  Qt::QueuedConnection, Q_ARG(uint, pluginId), Q_ARG(int, value1));
+    else if (action == CarlaBackend::ENGINE_CALLBACK_PARAMETER_VALUE_CHANGED && value1 >= 0)
+        QMetaObject::invokeMethod(instrument, "pluginParameterChanged", Qt::QueuedConnection,
+                                  Q_ARG(uint, pluginId), Q_ARG(uint, static_cast<uint>(value1)), Q_ARG(float, value));
+    else if (action == CarlaBackend::ENGINE_CALLBACK_PLUGIN_ADDED)
+        QMetaObject::invokeMethod(instrument, "pluginEditorsChanged", Qt::QueuedConnection);
+    else if (action == CarlaBackend::ENGINE_CALLBACK_PLUGIN_REMOVED)
+        QMetaObject::invokeMethod(instrument, "pluginListChanged", Qt::QueuedConnection, Q_ARG(uint, pluginId));
+}
+#endif
+
 // -----------------------------------------------------------------------
 
 
@@ -194,7 +216,7 @@ CarlaInstrument::CarlaInstrument(InstrumentTrack* const instrumentTrack, const D
     fHandle = fDescriptor->instantiate(&fHost);
     Q_ASSERT(fHandle != nullptr);
 
-#if defined(CARLA_OS_LINUX) && CARLA_VERSION_HEX >= 0x020508
+#if defined(DARKROOM_CARLA_EDITOR_API)
     // Locate Darkroom's Windows bridge even when Carla defaults to its
     // system library directory.
     if (fHandle != nullptr && fDescriptor->dispatcher != nullptr)
@@ -208,6 +230,18 @@ CarlaInstrument::CarlaInstrument(InstrumentTrack* const instrumentTrack, const D
             fDescriptor->dispatcher(fHandle, NATIVE_PLUGIN_OPCODE_HOST_OPTION,
                 CARLA_BACKEND_NAMESPACE::ENGINE_OPTION_PATH_BINARIES, 0,
                 const_cast<char*>(path.constData()), 0.0f);
+        }
+    }
+#endif
+
+#if defined(DARKROOM_CARLA_EDITOR_API)
+    if (fHandle != nullptr)
+    {
+        m_pluginHost = carla_create_native_plugin_host_handle(fDescriptor, fHandle);
+        if (m_pluginHost != nullptr)
+        {
+            carla_set_engine_callback(m_pluginHost, host_editor_callback, this);
+            m_editorTimer = startTimer(30);
         }
     }
 #endif
@@ -244,28 +278,33 @@ CarlaInstrument::~CarlaInstrument()
 {
     Engine::audioEngine()->removePlayHandlesOfTypes(instrumentTrack(), PlayHandle::Type::NotePlayHandle | PlayHandle::Type::InstrumentPlayHandle);
 
-    if (fHost.resourceDir != nullptr)
+#if defined(DARKROOM_CARLA_EDITOR_API)
+    if (m_editorTimer != 0)
+        killTimer(m_editorTimer);
+    if (m_pluginHost != nullptr)
     {
-        std::free((char*)fHost.resourceDir);
-        fHost.resourceDir = nullptr;
+        carla_set_engine_callback(m_pluginHost, nullptr, nullptr);
+        for (const uint32_t id : m_openEditors)
+            carla_show_custom_ui(m_pluginHost, id, false);
+        carla_host_handle_free(m_pluginHost);
+        m_pluginHost = nullptr;
+    }
+#endif
+
+    // Carla may still use the host descriptor during deactivation and cleanup.
+    if (fHandle != nullptr)
+    {
+        if (fDescriptor->deactivate != nullptr)
+            fDescriptor->deactivate(fHandle);
+        if (fDescriptor->cleanup != nullptr)
+            fDescriptor->cleanup(fHandle);
+        fHandle = nullptr;
     }
 
-    if (fHost.uiName != nullptr)
-    {
-        std::free((char*)fHost.uiName);
-        fHost.uiName = nullptr;
-    }
-
-    if (fHandle == nullptr)
-        return;
-
-    if (fDescriptor->deactivate != nullptr)
-        fDescriptor->deactivate(fHandle);
-
-    if (fDescriptor->cleanup != nullptr)
-        fDescriptor->cleanup(fHandle);
-
-    fHandle = nullptr;
+    std::free((char*)fHost.resourceDir);
+    std::free((char*)fHost.uiName);
+    fHost.resourceDir = nullptr;
+    fHost.uiName = nullptr;
 
 #if CARLA_VERSION_HEX >= CARLA_MIN_PARAM_VERSION
     clearParamModels();
@@ -301,6 +340,71 @@ void CarlaInstrument::handleUiParameterChanged(const uint32_t index, const float
 		m_paramModels[index]->setValue(value);
 	}
 }
+
+#if defined(DARKROOM_CARLA_EDITOR_API)
+void CarlaInstrument::togglePluginEditor(const uint32_t pluginId)
+{
+    if (m_pluginHost == nullptr || pluginId >= carla_get_current_plugin_count(m_pluginHost))
+        return;
+    const CarlaPluginInfo* info = carla_get_plugin_info(m_pluginHost, pluginId);
+    if (info == nullptr || (info->hints & CarlaBackend::PLUGIN_HAS_CUSTOM_UI) == 0)
+        return;
+
+    const bool show = !m_openEditors.contains(pluginId);
+    if (show)
+        m_openEditors.insert(pluginId);
+    else
+        m_openEditors.remove(pluginId);
+    carla_show_custom_ui(m_pluginHost, pluginId, show);
+    emit pluginEditorsChanged();
+}
+
+void CarlaInstrument::pluginEditorStateChanged(const uint32_t pluginId, const int state)
+{
+    if (state <= 0)
+        m_openEditors.remove(pluginId);
+    else
+        m_openEditors.insert(pluginId);
+    emit pluginEditorsChanged();
+}
+
+void CarlaInstrument::pluginParameterChanged(const uint pluginId, const uint parameterId, const float value)
+{
+    if (m_pluginHost == nullptr || pluginId >= carla_get_current_plugin_count(m_pluginHost))
+        return;
+    uint64_t index = parameterId;
+    for (uint id = 0; id < pluginId; ++id)
+        index += carla_get_parameter_count(m_pluginHost, id);
+    if (index < m_paramModels.size())
+    {
+        const bool wasUpdating = m_updatingParamModel.exchange(true);
+        m_paramModels[index]->setValue(value);
+        m_updatingParamModel.store(wasUpdating);
+    }
+}
+
+void CarlaInstrument::pluginListChanged(const uint removedId)
+{
+    // Carla renumbers subsequent rack slots when a plugin is removed.
+    QSet<uint32_t> remaining;
+    for (const uint32_t id : m_openEditors)
+        if (id != removedId)
+            remaining.insert(id > removedId ? id - 1 : id);
+    m_openEditors = remaining;
+    emit pluginEditorsChanged();
+}
+
+void CarlaInstrument::timerEvent(QTimerEvent* event)
+{
+    if (event->timerId() == m_editorTimer && fHandle != nullptr && fDescriptor->ui_idle != nullptr)
+        fDescriptor->ui_idle(fHandle);
+    Instrument::timerEvent(event);
+}
+#else
+void CarlaInstrument::pluginEditorStateChanged(uint, int) {}
+void CarlaInstrument::pluginParameterChanged(uint, uint, float) {}
+void CarlaInstrument::pluginListChanged(uint) {}
+#endif
 
 void CarlaInstrument::handleUiClosed()
 {
@@ -481,6 +585,10 @@ void CarlaInstrument::clearParamModels()
 
 void CarlaInstrument::paramModelChanged(uint32_t index)
 { // Update Carla param (LMMS -> Carla)
+#if defined(DARKROOM_CARLA_EDITOR_API)
+	if (m_updatingParamModel)
+		return;
+#endif
 	if (index >= m_paramModels.size() || fHandle == nullptr)
 	{
 		return;
@@ -494,7 +602,12 @@ void CarlaInstrument::paramModelChanged(uint32_t index)
 		}
 
 		// TODO? Shouldn't Carla be doing this?
-#if !defined(CARLA_OS_LINUX)
+#if defined(DARKROOM_CARLA_EDITOR_API)
+		if (!m_openEditors.isEmpty() && fDescriptor->ui_set_parameter_value != nullptr)
+		{
+			fDescriptor->ui_set_parameter_value(fHandle, index, m_paramModels[index]->value());
+		}
+#elif !defined(CARLA_OS_LINUX)
 		if (fDescriptor->ui_set_parameter_value != nullptr)
 		{
 			fDescriptor->ui_set_parameter_value(fHandle, index, m_paramModels[index]->value());
@@ -521,7 +634,18 @@ void CarlaInstrument::loadSettings(const QDomElement& elem)
     QDomDocument carlaDoc("carla");
     carlaDoc.appendChild(carlaDoc.importNode(elem.firstChildElement(), true ));
 
+#if defined(DARKROOM_CARLA_EDITOR_API)
+    if (m_pluginHost != nullptr)
+    {
+        for (const uint32_t id : m_openEditors)
+            carla_show_custom_ui(m_pluginHost, id, false);
+        m_openEditors.clear();
+    }
+#endif
     fDescriptor->set_state(fHandle, carlaDoc.toString(0).toUtf8().constData());
+#if defined(DARKROOM_CARLA_EDITOR_API)
+    emit pluginEditorsChanged();
+#endif
 
 #if CARLA_VERSION_HEX >= CARLA_MIN_PARAM_VERSION
     // Store to load parameter knobs settings when added.
@@ -640,7 +764,11 @@ CarlaInstrumentView::CarlaInstrumentView(CarlaInstrument* const instrument, QWid
     : InstrumentViewFixedSize(instrument, parent),
       fHandle(instrument->fHandle),
       fDescriptor(instrument->fDescriptor),
+#if defined(DARKROOM_CARLA_EDITOR_API)
+      fTimerId(0),
+#else
       fTimerId(fHandle != nullptr && fDescriptor->ui_idle != nullptr ? startTimer(30) : 0),
+#endif
       m_carlaInstrument(instrument),
       m_parent(parent),
       m_paramsSubWindow(nullptr),
@@ -657,17 +785,25 @@ CarlaInstrumentView::CarlaInstrumentView(CarlaInstrument* const instrument, QWid
     l->setSpacing(3);
     l->setAlignment(Qt::AlignTop);
 
-#if !defined(CARLA_OS_LINUX)
-    // Linux uses the in-app parameter editor. Opening Carla can also open
-    // Windows plugin editors through Wine, which may become unresponsive.
+#if defined(DARKROOM_CARLA_EDITOR_API)
+    // Open the plugin's own editor directly, without Carla's rack window
+    // matching or reparenting Wine windows through X11.
+    m_pluginEditorButton = new QPushButton(tr("Plugin GUI"), this);
+    m_pluginEditorButton->setIcon(embed::getIconPixmap("zoom"));
+    m_pluginEditorButton->setCheckable(true);
+    m_pluginEditorButton->setFont(adjustedToPixelSize(m_pluginEditorButton->font(), SMALL_FONT_SIZE));
+    connect(m_pluginEditorButton, &QPushButton::clicked, this, &CarlaInstrumentView::showPluginEditors);
+    connect(instrument, &CarlaInstrument::pluginEditorsChanged, this, &CarlaInstrumentView::updateEditorButton);
+    updateEditorButton();
+#endif
+    // The rack remains available for loading plugins and editing routing.
     m_toggleUIButton = new QPushButton( tr( "Show GUI" ), this );
     m_toggleUIButton->setCheckable( true );
     m_toggleUIButton->setChecked( false );
     m_toggleUIButton->setIcon( embed::getIconPixmap( "zoom" ) );
     m_toggleUIButton->setFont(adjustedToPixelSize(m_toggleUIButton->font(), SMALL_FONT_SIZE));
     m_toggleUIButton->setToolTip(
-            tr("Click here to show or hide the graphical user interface (GUI) of Carla."));
-#endif
+            tr("Show or hide the Carla rack or patchbay."));
 
     // Open params sub window button
     m_toggleParamsWindowButton = new QPushButton(tr("Parameters"), this);
@@ -682,6 +818,10 @@ CarlaInstrumentView::CarlaInstrumentView(CarlaInstrument* const instrument, QWid
 #endif
 
     // Add widgets to layout
+#if defined(DARKROOM_CARLA_EDITOR_API)
+    l->addWidget(m_pluginEditorButton);
+    m_toggleUIButton->setText(instrument->kIsPatchbay ? tr("Carla Patchbay") : tr("Carla Rack"));
+#endif
     if (m_toggleUIButton != nullptr)
         l->addWidget(m_toggleUIButton);
     l->addWidget(m_toggleParamsWindowButton);
@@ -710,11 +850,6 @@ CarlaInstrumentView::~CarlaInstrumentView()
 
 void CarlaInstrumentView::toggleUI(bool visible)
 {
-#if defined(CARLA_OS_LINUX)
-    // Keep Wine editors closed. Parameters remain editable in Darkroom.
-    Q_UNUSED(visible);
-    return;
-#else
     if (fHandle != nullptr && fDescriptor->ui_show != nullptr) {
 // TODO: remove when fixed upstream
 // change working path to location of carla.dll to avoid conflict with lmms
@@ -729,8 +864,55 @@ void CarlaInstrumentView::toggleUI(bool visible)
 #endif
         fDescriptor->ui_show(fHandle, visible);
     }
-#endif
 }
+
+#if defined(DARKROOM_CARLA_EDITOR_API)
+void CarlaInstrumentView::updateEditorButton()
+{
+    const CarlaHostHandle host = m_carlaInstrument->pluginHost();
+    const uint32_t count = host != nullptr ? carla_get_current_plugin_count(host) : 0;
+    const QSignalBlocker blocker(m_pluginEditorButton);
+    const CarlaPluginInfo* const info = count == 1 ? carla_get_plugin_info(host, 0) : nullptr;
+    const bool available = count > 1 || (info != nullptr && (info->hints & CarlaBackend::PLUGIN_HAS_CUSTOM_UI) != 0);
+    m_pluginEditorButton->setEnabled(available);
+    m_pluginEditorButton->setToolTip(tr("Open the original plugin editor in a separate window."));
+    m_pluginEditorButton->setCheckable(count == 1);
+    m_pluginEditorButton->setChecked(count == 1 && m_carlaInstrument->pluginEditorOpen(0));
+}
+
+void CarlaInstrumentView::showPluginEditors()
+{
+    const CarlaHostHandle host = m_carlaInstrument->pluginHost();
+    if (host == nullptr)
+        return;
+
+    const uint32_t count = carla_get_current_plugin_count(host);
+    if (count == 1)
+    {
+        m_carlaInstrument->togglePluginEditor(0);
+        return;
+    }
+
+    // A rack can contain more than one plugin. Present each editor separately.
+    QMenu* const menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    for (uint32_t id = 0; id < count; ++id)
+    {
+        const CarlaPluginInfo* const info = carla_get_plugin_info(host, id);
+        if (info == nullptr || (info->hints & CarlaBackend::PLUGIN_HAS_CUSTOM_UI) == 0 || info->name == nullptr)
+            continue;
+        QAction* const action = menu->addAction(QString::fromUtf8(info->name));
+        action->setCheckable(true);
+        action->setChecked(m_carlaInstrument->pluginEditorOpen(id));
+        connect(action, &QAction::triggered, m_carlaInstrument, [instrument = m_carlaInstrument, id]() {
+            instrument->togglePluginEditor(id);
+        });
+    }
+    if (menu->isEmpty())
+        menu->addAction(tr("No plugin editors available"))->setEnabled(false);
+    menu->popup(m_pluginEditorButton->mapToGlobal(QPoint(0, m_pluginEditorButton->height())));
+}
+#endif
 
 void CarlaInstrumentView::uiClosed()
 {

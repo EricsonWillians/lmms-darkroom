@@ -33,12 +33,23 @@ if(LMMS_HAVE_CARLA OR LMMS_HAVE_WEAKCARLA)
         INCLUDE(BuildPlugin)
         include_directories(SYSTEM ${CARLA_INCLUDE_DIRS})
         LINK_DIRECTORIES(${CARLA_LIBRARY_DIRS})
+        # Use one Carla engine library for both native rack descriptors and
+        # per-plugin editor calls. The native-plugin library omits host APIs.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CARLA_VERSION VERSION_GREATER_EQUAL "2.5.8" AND NOT LMMS_HAVE_WEAKCARLA)
+          find_library(CARLA_HOST_PLUGIN_LIBRARY NAMES carla_host-plugin HINTS ${CARLA_LIBRARY_DIRS})
+          if(CARLA_HOST_PLUGIN_LIBRARY)
+            set(CARLA_LIBRARIES ${CARLA_HOST_PLUGIN_LIBRARY})
+          endif()
+        endif()
         LINK_LIBRARIES(${CARLA_LIBRARIES})
         BUILD_PLUGIN(carlabase Carla.cpp Carla.h
             MOCFILES Carla.h
             EMBEDDED_RESOURCES artwork-patchbay.png artwork-rack.png
             EXPORT_BASE_NAME carlabase
             LINK SHARED)
+        if(CARLA_HOST_PLUGIN_LIBRARY AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CARLA_VERSION VERSION_GREATER_EQUAL "2.5.8" AND NOT LMMS_HAVE_WEAKCARLA)
+          target_compile_definitions(carlabase PUBLIC DARKROOM_CARLA_EDITOR_API)
+        endif()
         SET_TARGET_PROPERTIES(carlabase
                 PROPERTIES SKIP_BUILD_RPATH TRUE
                 BUILD_WITH_INSTALL_RPATH TRUE

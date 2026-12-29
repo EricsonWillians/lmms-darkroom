@@ -4,7 +4,7 @@ base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 [[ ! -d "$base/data" ]] || export LMMS_DATA_DIR="$base/data"
 [[ ! -d "$base/plugins" ]] || export LMMS_PLUGIN_DIR="$base/plugins"
 if [[ -d /usr/lib/carla ]]; then
-  export LD_LIBRARY_PATH="/usr/lib/carla:$base${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  export LD_LIBRARY_PATH="/usr/lib/carla:$base:$base/plugins${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 export DARKROOM_CARLA_BRIDGE_DIR="$base"
 export WINEDLLPATH="$base${WINEDLLPATH:+:$WINEDLLPATH}"

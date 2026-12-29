@@ -30,12 +30,14 @@
 #define CARLA_VERSION_HEX_3 0x30000
 
 #include <vector>
+#include <atomic>
 
 // qt
 #include <QCloseEvent>
 #include <QDomElement>
 #include <QMutex>
 #include <QRegularExpression>
+#include <QSet>
 
 // carla/source/includes
 #include "carlabase_export.h"
@@ -189,6 +191,11 @@ public:
     const NativeTimeInfo* handleGetTimeInfo() const;
     void handleUiParameterChanged(const uint32_t index, const float value) const;
     void handleUiClosed();
+#if defined(DARKROOM_CARLA_EDITOR_API)
+    void togglePluginEditor(uint32_t pluginId);
+    bool pluginEditorOpen(uint32_t pluginId) const { return m_openEditors.contains(pluginId); }
+    CarlaHostHandle pluginHost() const { return m_pluginHost; }
+#endif
     intptr_t handleDispatcher(const NativeHostDispatcherOpcode opcode, const int32_t index, const intptr_t value, void* const ptr, const float opt);
 
     // LMMS functions
@@ -202,6 +209,7 @@ public:
 signals:
     void uiClosed();
     void paramsUpdated();
+    void pluginEditorsChanged();
 
 private slots:
     void sampleRateChanged();
@@ -209,6 +217,18 @@ private slots:
     void clearParamModels();
     void paramModelChanged(uint32_t index);
     void updateParamModel(uint32_t index);
+    void pluginEditorStateChanged(uint pluginId, int state);
+    void pluginParameterChanged(uint pluginId, uint parameterId, float value);
+    void pluginListChanged(uint removedId);
+#if defined(DARKROOM_CARLA_EDITOR_API)
+protected:
+    void timerEvent(QTimerEvent* event) override;
+private:
+    CarlaHostHandle m_pluginHost = nullptr;
+    QSet<uint32_t> m_openEditors;
+    int m_editorTimer = 0;
+    std::atomic_bool m_updatingParamModel{false};
+#endif
 
 private:
     const bool kIsPatchbay;
@@ -309,6 +329,10 @@ private slots:
     void paramsUiClosed();
 
 private:
+#if defined(DARKROOM_CARLA_EDITOR_API)
+    void showPluginEditors();
+    void updateEditorButton();
+#endif
     void modelChanged() override;
     void timerEvent(QTimerEvent*) override;
 
@@ -323,6 +347,9 @@ private:
     CarlaParamsView* m_paramsView;
 
     QPushButton* m_toggleUIButton = nullptr;
+#if defined(DARKROOM_CARLA_EDITOR_API)
+    QPushButton* m_pluginEditorButton = nullptr;
+#endif
     QPushButton* m_toggleParamsWindowButton;
 
     friend class CarlaParamsView;

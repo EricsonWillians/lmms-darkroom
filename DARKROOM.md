@@ -61,13 +61,21 @@ Darkroom looks for the bridge beside the executable. Set
 The Splice Library sidebar is for audio samples and has no role in instrument
 installation.
 
-On Linux, the Carla instrument view uses **Parameters** inside Darkroom.
-The custom Carla and Windows plugin windows are disabled because Wine
-editors can hang. Open a preloaded instrument track and select
-**Parameters** to edit the parameters Carla exposes. The native rack
-interface exposes up to 100 input parameters per rack. Vendor-specific
-editors and activation dialogs are unavailable in this mode. Complete
-vendor activation in a supported host before using the instrument.
+On Linux, open an instrument track and select **Plugin GUI** to show its
+original editor in a separate window. Select it again to hide the editor,
+or close the editor using its window close button. A rack with multiple
+plugins presents a menu of available editors. **Carla Rack** and
+**Carla Patchbay** remain available for loading plugins and routing.
+**Parameters** opens the in-app controls, which expose up to 100 input
+parameters per rack.
+
+Darkroom uses Carla's per-plugin host API for the direct editor path.
+Linux builds require Carla 2.5.8 or newer with the host-plugin library
+to offer the direct button. When that library is unavailable, the
+usual Carla rack interface remains available. Windows plugin editors
+run in Wine and can still fail or hang. Save your project before closing
+or changing plugin installations. Vendor activation requirements still
+apply, and some plugins may require their vendor's supported host.
 
 On Wayland, start Darkroom with `run-darkroom.sh`. When Xwayland is
 available, the launcher defaults Qt to X11. An explicit
