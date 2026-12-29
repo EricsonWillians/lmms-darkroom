@@ -38,7 +38,9 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QCompleter>
+#include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -189,6 +191,24 @@ CarlaInstrument::CarlaInstrument(InstrumentTrack* const instrumentTrack, const D
 
     fHandle = fDescriptor->instantiate(&fHost);
     Q_ASSERT(fHandle != nullptr);
+
+#if defined(CARLA_OS_LINUX) && CARLA_VERSION_HEX >= 0x020508
+    // Locate Darkroom's Windows bridge even when Carla defaults to its
+    // system library directory.
+    if (fHandle != nullptr && fDescriptor->dispatcher != nullptr)
+    {
+        const QByteArray configured = qgetenv("DARKROOM_CARLA_BRIDGE_DIR");
+        const QDir bridgeDir(configured.isEmpty() ? QApplication::applicationDirPath()
+                                                   : QString::fromLocal8Bit(configured));
+        if (QFileInfo::exists(bridgeDir.filePath("carla-bridge-win64.exe")))
+        {
+            const QByteArray path = bridgeDir.absolutePath().toUtf8();
+            fDescriptor->dispatcher(fHandle, NATIVE_PLUGIN_OPCODE_HOST_OPTION,
+                CARLA_BACKEND_NAMESPACE::ENGINE_OPTION_PATH_BINARIES, 0,
+                const_cast<char*>(path.constData()), 0.0f);
+        }
+    }
+#endif
 
     if (fHandle != nullptr && fDescriptor->activate != nullptr)
         fDescriptor->activate(fHandle);

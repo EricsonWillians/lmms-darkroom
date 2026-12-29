@@ -57,7 +57,9 @@ shared plugin database and experimental bridge settings. To scan specific
 binaries, pass their paths as positional arguments. If running the helper
 from the source tree, provide `--bridge-dir /path/to/darkroom-build`.
 In Darkroom, add **Carla Rack** from the instrument plugins, open **Show GUI**,
-and use the add button to select the instrument. Complete any vendor
+and use the add button to select the instrument. Darkroom looks for the
+bridge beside the executable. Set `DARKROOM_CARLA_BRIDGE_DIR` to override
+that directory. Restart Darkroom after changing bridge settings. Complete any vendor
 activation in the plugin's own interface. The Splice Library sidebar is for
 audio samples and has no role in instrument installation.
 
