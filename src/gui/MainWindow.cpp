@@ -120,6 +120,9 @@ MainWindow::MainWindow() :
 		tr("My Projects"), embed::getIconPixmap("project_file").transformed(QTransform().rotate(90)), splitter, false,
 		confMgr->userProjectsDir(), confMgr->factoryProjectsDir()));
 
+	sideBar->appendTab(new FileBrowser(FileBrowser::Type::Splice, QString{}, FileItem::audioFilters(),
+		tr("Splice Library"), embed::getIconPixmap("sample_file").transformed(QTransform().rotate(90)), splitter));
+
 	sideBar->appendTab(new FileBrowser(FileBrowser::Type::Normal,
 		confMgr->userSamplesDir() + "*" + confMgr->factorySamplesDir(), FileItem::defaultFilters(), tr("My Samples"),
 		embed::getIconPixmap("sample_file").transformed(QTransform().rotate(90)), splitter, false,
@@ -590,7 +593,7 @@ void MainWindow::resetWindowTitle()
 		title += " - " + tr( "Recover session. Please save your work!" );
 	}
 
-	setWindowTitle( title + " - " + tr( "LMMS %1" ).arg( LMMS_VERSION ) );
+	setWindowTitle( title + " - " + tr( "LMMS: Darkroom %1" ).arg( LMMS_VERSION ) );
 }
 
 

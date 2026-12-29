@@ -191,6 +191,11 @@ void SampleTrackView::modelChanged()
 
 void SampleTrackView::dragEnterEvent(QDragEnterEvent *dee)
 {
+	if (!StringPairDrag::localAudioFile(dee->mimeData()).isEmpty())
+	{
+		dee->acceptProposedAction();
+		return;
+	}
 	StringPairDrag::processDragEnterEvent(dee, QString("samplefile"));
 }
 
@@ -199,10 +204,11 @@ void SampleTrackView::dragEnterEvent(QDragEnterEvent *dee)
 
 void SampleTrackView::dropEvent(QDropEvent *de)
 {
-	QString type  = StringPairDrag::decodeKey(de);
-	QString value = StringPairDrag::decodeValue(de);
+	const auto localFile = StringPairDrag::localAudioFile(de->mimeData());
+	const QString type = StringPairDrag::decodeKey(de);
+	const QString value = localFile.isEmpty() ? StringPairDrag::decodeValue(de) : localFile;
 
-	if (type == "samplefile")
+	if (type == "samplefile" || !localFile.isEmpty())
 	{
 		int trackHeadWidth = trackContainerView()->trackHeadWidth();
 
@@ -219,7 +225,11 @@ void SampleTrackView::dropEvent(QDropEvent *de)
 						).quantize(snapSize, true);
 
 		auto sClip = static_cast<SampleClip*>(getTrack()->createClip(clipPos));
-		if (sClip) { sClip->setSampleFile(value); }
+		if (sClip)
+		{
+			sClip->setSampleFile(value);
+			de->acceptProposedAction();
+		}
 	}
 }
 

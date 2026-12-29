@@ -1,3 +1,10 @@
+# LMMS: Darkroom
+
+A custom LMMS fork with a local Splice sample browser and support for dropping
+local audio files onto sample tracks. See [Darkroom setup and usage](DARKROOM.md).
+
+The upstream LMMS information follows below.
+
 <div align="center">
 	<h1>
 	<img src="https://raw.githubusercontent.com/LMMS/artwork/master/Icon%20%26%20Mimetypes/lmms-64x64.svg" alt="LMMS Logo"><br>LMMS

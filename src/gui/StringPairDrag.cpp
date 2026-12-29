@@ -26,11 +26,15 @@
 
 
 #include <QMimeData>
+#include <QFileInfo>
+#include <QUrl>
+#include <QDir>
 #include <QDragEnterEvent>
 
 
 #include "StringPairDrag.h"
 #include "GuiApplication.h"
+#include "FileBrowser.h"
 #include "MainWindow.h"
 #include "Clipboard.h"
 
@@ -78,6 +82,18 @@ StringPairDrag::~StringPairDrag()
 }
 
 
+
+
+QString StringPairDrag::localAudioFile(const QMimeData* mimeData)
+{
+	if (!mimeData || !mimeData->hasUrls() || mimeData->urls().size() != 1) { return {}; }
+	const auto url = mimeData->urls().front();
+	if (!url.isLocalFile() || !url.host().isEmpty()) { return {}; }
+	const QFileInfo file(url.toLocalFile());
+	if (!file.isAbsolute() || !file.isFile() || !file.isReadable()) { return {}; }
+	if (!QDir::match(FileItem::audioFilters().split(' '), file.fileName())) { return {}; }
+	return file.absoluteFilePath();
+}
 
 
 bool StringPairDrag::processDragEnterEvent( QDragEnterEvent * _dee,

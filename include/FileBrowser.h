@@ -38,6 +38,7 @@
 
 class QCheckBox;
 class QLineEdit;
+class QLabel;
 class QProgressBar;
 
 namespace lmms
@@ -61,7 +62,8 @@ public:
 	enum class Type
 	{
 		Normal,
-		Favorites
+		Favorites,
+		Splice
 	};
 
 	//! @brief Create a file browser side bar widget
@@ -103,11 +105,14 @@ private:
 	void onSearchFinished();
 
 	void addContentCheckBox();
+	void chooseSpliceDirectory();
+	void updateSpliceDirectoryLabel();
 
 	FileBrowserTreeWidget * m_fileBrowserTreeWidget;
 	FileBrowserTreeWidget * m_searchTreeWidget;
 
 	QLineEdit * m_filterEdit;
+	QLabel* m_spliceDirectoryLabel = nullptr;
 	Type m_type;
 
 	QProgressBar* m_searchIndicator = nullptr;
@@ -295,6 +300,7 @@ public:
 	QString extension();
 	static QString extension( const QString & file );
 	static QString defaultFilters();
+	static QString audioFilters();
 
 
 private:

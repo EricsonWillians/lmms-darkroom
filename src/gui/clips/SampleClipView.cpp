@@ -175,6 +175,11 @@ void SampleClipView::constructContextMenu(QMenu* cm)
 
 void SampleClipView::dragEnterEvent( QDragEnterEvent * _dee )
 {
+	if (!StringPairDrag::localAudioFile(_dee->mimeData()).isEmpty())
+	{
+		_dee->acceptProposedAction();
+		return;
+	}
 	if( StringPairDrag::processDragEnterEvent( _dee,
 					"samplefile,sampledata" ) == false )
 	{
@@ -189,6 +194,13 @@ void SampleClipView::dragEnterEvent( QDragEnterEvent * _dee )
 
 void SampleClipView::dropEvent( QDropEvent * _de )
 {
+	const auto localFile = StringPairDrag::localAudioFile(_de->mimeData());
+	if (!localFile.isEmpty())
+	{
+		m_clip->setSampleFile(localFile);
+		_de->acceptProposedAction();
+		return;
+	}
 	if( StringPairDrag::decodeKey( _de ) == "samplefile" )
 	{
 		m_clip->setSampleFile( StringPairDrag::decodeValue( _de ) );

@@ -9,6 +9,8 @@ set(LMMS_TESTS
 	src/core/ProjectVersionTest.cpp
 	src/core/RelativePathsTest.cpp
 	src/core/TimelineTest.cpp
+	src/gui/LocalAudioDropTest.cpp
+	src/gui/FileSearchJobTest.cpp
 	src/tracks/AutomationTrackTest.cpp
 )
 

@@ -50,6 +50,8 @@ public:
 						const QString & _allowed_keys );
 	static QString decodeKey( QDropEvent * _de );
 	static QString decodeValue( QDropEvent * _de );
+	//! Return a single readable local audio file from an external file drop.
+	static QString localAudioFile(const QMimeData* mimeData);
 } ;
 
 

@@ -29,6 +29,8 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QHBoxLayout>
+#include <QFileDialog>
+#include <QLabel>
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QMdiArea>
@@ -81,6 +83,28 @@ enum TreeWidgetItemTypes
 	TypeDirectoryItem
 } ;
 
+// Splice supports a user-selected library location. Also recognize the usual
+// Windows location inside Wine when that directory actually exists.
+static QString defaultSpliceDirectory()
+{
+	const QString home = QDir::homePath();
+	const QStringList candidates{
+		home + "/Splice",
+		home + "/Documents/Splice",
+		home + "/.wine/drive_c/Documents/Splice",
+		home + "/Downloads/Splice",
+#ifdef LMMS_BUILD_WIN32
+		"C:/Documents/Splice",
+#endif
+	};
+	for (const auto& path : candidates)
+	{
+		if (QFileInfo(path).isDir()) { return QDir::cleanPath(path); }
+	}
+	return {};
+}
+
+
 FileBrowser::FileBrowser(Type type, const QString& directories, const QString& filter, const QString& title, const QPixmap& pm,
 	QWidget* parent, bool dirs_as_items, const QString& userDir, const QString& factoryDir)
 	: SideBarWidget(title, pm, parent)
@@ -92,6 +116,25 @@ FileBrowser::FileBrowser(Type type, const QString& directories, const QString& f
 	, m_factoryDir(factoryDir)
 {
 	setWindowTitle( tr( "Browser" ) );
+
+	if (m_type == Type::Splice)
+	{
+		m_directories = ConfigManager::inst()->value("splice", "librarydir");
+		if (m_directories.isEmpty()) { m_directories = defaultSpliceDirectory(); }
+
+		auto locationWidget = new QWidget(contentParent());
+		auto locationLayout = new QVBoxLayout(locationWidget);
+		locationLayout->setContentsMargins(0, 0, 0, 0);
+		auto chooseButton = new QPushButton(tr("Choose Splice folder…"), locationWidget);
+		connect(chooseButton, &QPushButton::clicked, this, &FileBrowser::chooseSpliceDirectory);
+		locationLayout->addWidget(chooseButton);
+		m_spliceDirectoryLabel = new QLabel(locationWidget);
+		m_spliceDirectoryLabel->setWordWrap(true);
+		m_spliceDirectoryLabel->setTextFormat(Qt::PlainText);
+		locationLayout->addWidget(m_spliceDirectoryLabel);
+		updateSpliceDirectoryLabel();
+		addContentWidget(locationWidget);
+	}
 
 	addContentCheckBox();
 
@@ -150,6 +193,39 @@ FileBrowser::FileBrowser(Type type, const QString& directories, const QString& f
 	reloadTree();
 	show();
 }
+
+void FileBrowser::chooseSpliceDirectory()
+{
+	const auto directory = QFileDialog::getExistingDirectory(
+		this, tr("Choose Splice library folder"), m_directories.isEmpty() ? QDir::homePath() : m_directories);
+	if (directory.isEmpty()) { return; }
+
+	m_directories = QDir::cleanPath(directory);
+	ConfigManager::inst()->setValue("splice", "librarydir", m_directories);
+	ConfigManager::inst()->saveConfigFile();
+	updateSpliceDirectoryLabel();
+	reloadTree();
+}
+
+
+void FileBrowser::updateSpliceDirectoryLabel()
+{
+	if (!m_spliceDirectoryLabel) { return; }
+	if (m_directories.isEmpty())
+	{
+		m_spliceDirectoryLabel->setText(tr("Choose the folder containing your downloaded Splice sounds."));
+	}
+	else if (!QDir(m_directories).isReadable())
+	{
+		m_spliceDirectoryLabel->setText(tr("Folder unavailable: %1").arg(m_directories));
+	}
+	else
+	{
+		m_spliceDirectoryLabel->setText(m_directories);
+	}
+	m_spliceDirectoryLabel->setToolTip(m_directories);
+}
+
 
 void FileBrowser::addContentCheckBox()
 {
@@ -224,7 +300,8 @@ void FileBrowser::onSearch(const QString& filter)
 		return;
 	}
 
-	auto directories = m_directories.split('*');
+	auto directories = m_type == Type::Splice ? QStringList{m_directories} : m_directories.split('*');
+	directories.removeAll(QString{});
 	if (m_showUserContent && !m_showUserContent->isChecked()) { directories.removeAll(m_userDir); }
 	if (m_showFactoryContent && !m_showFactoryContent->isChecked()) { directories.removeAll(m_factoryDir); }
 	if (directories.isEmpty()) { return; }
@@ -234,7 +311,7 @@ void FileBrowser::onSearch(const QString& filter)
 
 	const auto searchTask = FileSearchJob::Task{.filter = filter,
 		.paths = directories,
-		.extensions = FileItem::defaultFilters().split(" "),
+		.extensions = (m_type == Type::Splice ? m_filter : FileItem::defaultFilters()).split(" "),
 		.dirFilters = directoryFilters};
 
 	m_searchTreeWidget->clear();
@@ -272,7 +349,8 @@ void FileBrowser::reloadTree()
 
 	m_fileBrowserTreeWidget->clear();
 
-	auto paths = m_directories.isEmpty() ? QStringList{} : m_directories.split('*');
+	auto paths = m_directories.isEmpty() ? QStringList{} :
+		(m_type == Type::Splice ? QStringList{m_directories} : m_directories.split('*'));
 
 	if (m_showUserContent && !m_showUserContent->isChecked())
 	{
@@ -309,6 +387,7 @@ void FileBrowser::reloadTree()
 			}
 		}
 		break;
+	case Type::Splice:
 	case Type::Normal:
 		for (const auto& path : paths)
 		{
@@ -1321,6 +1400,15 @@ QString FileItem::extension(const QString & file )
 	return QFileInfo( file ).suffix().toLower();
 }
 
+QString FileItem::audioFilters()
+{
+	auto filters = QStringList{"*.wav", "*.ogg", "*.ds", "*.flac", "*.spx", "*.voc", "*.aif", "*.aiff", "*.au", "*.raw"};
+#ifdef LMMS_HAVE_SNDFILE_MP3
+	filters.append("*.mp3");
+#endif
+	return filters.join(" ");
+}
+
 QString FileItem::defaultFilters()
 {
 	const auto projectFilters = QStringList{"*.mmp", "*.mpt", "*.mmpz"};
@@ -1334,14 +1422,9 @@ QString FileItem::defaultFilters()
 	vstPluginFilters.append("*.so");
 #endif
 
-	auto audioFilters
-		= QStringList{"*.wav", "*.ogg", "*.ds", "*.flac", "*.spx", "*.voc", "*.aif", "*.aiff", "*.au", "*.raw"};
-#ifdef LMMS_HAVE_SNDFILE_MP3
-	audioFilters.append("*.mp3");
-#endif
 
 	const auto extensions = projectFilters + presetFilters + soundFontFilters + patchFilters + midiFilters
-		+ vstPluginFilters + audioFilters;
+		+ vstPluginFilters + audioFilters().split(" ");
 
 	return extensions.join(" ");
 }

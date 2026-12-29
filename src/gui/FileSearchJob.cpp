@@ -93,7 +93,7 @@ void FileSearchJob::runSearch(Task task)
 
 			const auto validDir = fileInfo.isDir() && containsToken;
 			const auto validFile = fileInfo.isFile() && containsToken
-				&& task.extensions.contains(QString{"*.%1"}.arg(fileInfo.completeSuffix()), Qt::CaseInsensitive);
+				&& task.extensions.contains(QString{"*.%1"}.arg(fileInfo.suffix()), Qt::CaseInsensitive);
 
 			if (validDir || validFile) { emit foundMatch(fileInfo.filePath()); }
 		}
