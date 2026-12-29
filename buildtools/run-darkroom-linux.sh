@@ -10,6 +10,12 @@ export DARKROOM_CARLA_BRIDGE_DIR="$base"
 export WINEDLLPATH="$base${WINEDLLPATH:+:$WINEDLLPATH}"
 export WINEPREFIX="${DARKROOM_WINEPREFIX:-$HOME/.local/share/lmms-darkroom/wine}"
 
+# Carla 2.5 uses X11 window IDs to attach Wine plugin editors. Qt's
+# Wayland window IDs are not X11 windows and can crash Carla on Show GUI.
+if [[ -n "${DISPLAY:-}" && ( "${XDG_SESSION_TYPE:-}" == wayland || -n "${WAYLAND_DISPLAY:-}" ) ]]; then
+  export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
+fi
+
 # A named output is optional. When configured, never silently choose speakers.
 case "${1:-}" in
   -h|--help|-v|--version|dump|compress|upgrade|makebundle) exec "$base/lmms" "$@" ;;

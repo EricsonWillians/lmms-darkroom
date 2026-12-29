@@ -63,6 +63,12 @@ that directory. Restart Darkroom after changing bridge settings. Complete any
 vendor activation in the plugin's own interface. The Splice Library sidebar is for
 audio samples and has no role in instrument installation.
 
+On Wayland, start Darkroom with `run-darkroom.sh`. When Xwayland is
+available, the launcher defaults Qt to X11 so Carla can attach Windows
+plugin editors using valid X11 window IDs. In a Carla Rack track, open
+**Show GUI**, then click the gear beside the plugin's power button.
+An explicit `QT_QPA_PLATFORM` setting overrides the launcher default.
+
 Wine bridge cleanup can fault with some plugins. Offline rendering through
 Wine may also produce silence. Verify real-time playback with the installed
 plugin versions before relying on an offline export.
