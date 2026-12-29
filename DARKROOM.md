@@ -59,9 +59,34 @@ from the source tree, provide `--bridge-dir /path/to/darkroom-build`.
 In Darkroom, add **Carla Rack** from the instrument plugins, open **Show GUI**,
 and use the add button to select the instrument. Darkroom looks for the
 bridge beside the executable. Set `DARKROOM_CARLA_BRIDGE_DIR` to override
-that directory. Restart Darkroom after changing bridge settings. Complete any vendor
-activation in the plugin's own interface. The Splice Library sidebar is for
+that directory. Restart Darkroom after changing bridge settings. Complete any
+vendor activation in the plugin's own interface. The Splice Library sidebar is for
 audio samples and has no role in instrument installation.
+
+Wine bridge cleanup can fault with some plugins. Offline rendering through
+Wine may also produce silence. Verify real-time playback with the installed
+plugin versions before relying on an offline export.
+
+## Default audio output and project template
+
+The Linux launcher can select a named PulseAudio or PipeWire output. Put its
+exact description in `~/.config/lmms-darkroom/audio-device`, or set
+`DARKROOM_AUDIO_DEVICE` for one launch. The launcher resolves the current
+sink name and can reconnect a matching paired Bluetooth device. If the output
+is unavailable, it stops before starting audio. The PulseAudio backend keeps
+a named stream on that output.
+
+Copy `buildtools/run-darkroom-linux.sh` to the build directory as
+`run-darkroom.sh` alongside `resolve-darkroom-audio.py` and the Carla bridge
+files. Install `pactl` and, for Bluetooth reconnection, `bluetoothctl`.
+
+To make a starting project with installed instruments, use
+`buildtools/create-darkroom-template.py` with one `--plugin NAME=PATH` per
+VST3 binary. Optional `--volume` values set each track's initial volume.
+The tool creates a new file and will not overwrite an existing one. Place
+the resulting template at `Documents/lmms-darkroom/templates/default.mpt`
+in the user's documents folder to use it for new projects. The template
+references installed plugins and contains no vendor presets or licenses.
 
 ## Build
 

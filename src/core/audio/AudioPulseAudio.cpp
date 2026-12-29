@@ -94,6 +94,7 @@ void AudioPulseAudio::stopProcessingImpl()
 /* This routine is called whenever the stream state changes */
 static void stream_state_callback(pa_stream* s, void* userdata) noexcept LMMS_NONBLOCKING
 {
+	auto* audio = static_cast<AudioPulseAudio*>(userdata);
 	switch( pa_stream_get_state( s ) )
 	{
 		case PA_STREAM_CREATING:
@@ -102,6 +103,7 @@ static void stream_state_callback(pa_stream* s, void* userdata) noexcept LMMS_NO
 
 		case PA_STREAM_READY:
 			qDebug( "Stream successfully created\n" );
+			audio->signalConnected(true);
 			break;
 
 		case PA_STREAM_FAILED:
@@ -109,6 +111,7 @@ static void stream_state_callback(pa_stream* s, void* userdata) noexcept LMMS_NO
 			qCritical( "Stream error: %s\n",
 					pa_strerror(pa_context_errno(
 						pa_stream_get_context( s ) ) ) );
+			audio->signalConnected(false);
 	}
 }
 
@@ -145,11 +148,20 @@ static void context_state_callback(pa_context* c, void* userdata) noexcept LMMS_
 			// ask PulseAudio for the desired latency (which might not be approved)
 			buffer_attr.tlength = pa_usec_to_bytes(_this->m_latency * PA_USEC_PER_MSEC, &_this->m_sampleSpec);
 
-			pa_stream_connect_playback( _this->m_s, nullptr, &buffer_attr,
-										PA_STREAM_ADJUST_LATENCY,
-										nullptr,	// volume
-										nullptr );
-			_this->signalConnected( true );
+			QByteArray device = qgetenv("DARKROOM_AUDIO_SINK");
+			if (device.isEmpty())
+			{
+				device = AudioPulseAudio::probeDevice().toUtf8();
+			}
+			const bool specificDevice = !device.isEmpty() && device != "default";
+			const auto flags = static_cast<pa_stream_flags_t>(PA_STREAM_ADJUST_LATENCY |
+				(specificDevice ? PA_STREAM_DONT_MOVE : 0));
+			if (pa_stream_connect_playback(_this->m_s, specificDevice ? device.constData() : nullptr,
+				&buffer_attr, flags, nullptr, nullptr) < 0)
+			{
+				qCritical("Playback connection failed: %s\n", pa_strerror(pa_context_errno(c)));
+				_this->signalConnected(false);
+			}
 			break;
 		}
 
@@ -198,9 +210,6 @@ void AudioPulseAudio::run()
 	{
 		int ret = 0;
 		while (AudioDevice::isRunning() && pa_mainloop_iterate(mainLoop, 1, &ret) >= 0) {}
-
-		pa_stream_disconnect( m_s );
-		pa_stream_unref( m_s );
 	}
 	else
 	{
@@ -208,6 +217,13 @@ void AudioPulseAudio::run()
 		{
 			audioEngine()->renderNextPeriod();
 		}
+	}
+
+	if (m_s != nullptr)
+	{
+		pa_stream_disconnect(m_s);
+		pa_stream_unref(m_s);
+		m_s = nullptr;
 	}
 
 	pa_context_disconnect( context );
