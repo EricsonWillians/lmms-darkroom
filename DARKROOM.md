@@ -56,18 +56,22 @@ The helper scans the prefix's standard VST3 directory and updates Carla's
 shared plugin database and experimental bridge settings. To scan specific
 binaries, pass their paths as positional arguments. If running the helper
 from the source tree, provide `--bridge-dir /path/to/darkroom-build`.
-In Darkroom, add **Carla Rack** from the instrument plugins, open **Show GUI**,
-and use the add button to select the instrument. Darkroom looks for the
-bridge beside the executable. Set `DARKROOM_CARLA_BRIDGE_DIR` to override
-that directory. Restart Darkroom after changing bridge settings. Complete any
-vendor activation in the plugin's own interface. The Splice Library sidebar is for
-audio samples and has no role in instrument installation.
+Darkroom looks for the bridge beside the executable. Set
+`DARKROOM_CARLA_BRIDGE_DIR` to override that directory.
+The Splice Library sidebar is for audio samples and has no role in instrument
+installation.
+
+On Linux, the Carla instrument view uses **Parameters** inside Darkroom.
+The custom Carla and Windows plugin windows are disabled because Wine
+editors can hang. Open a preloaded instrument track and select
+**Parameters** to edit the parameters Carla exposes. The native rack
+interface exposes up to 100 input parameters per rack. Vendor-specific
+editors and activation dialogs are unavailable in this mode. Complete
+vendor activation in a supported host before using the instrument.
 
 On Wayland, start Darkroom with `run-darkroom.sh`. When Xwayland is
-available, the launcher defaults Qt to X11 so Carla can attach Windows
-plugin editors using valid X11 window IDs. In a Carla Rack track, open
-**Show GUI**, then click the gear beside the plugin's power button.
-An explicit `QT_QPA_PLATFORM` setting overrides the launcher default.
+available, the launcher defaults Qt to X11. An explicit
+`QT_QPA_PLATFORM` setting overrides the launcher default.
 
 Wine bridge cleanup can fault with some plugins. Offline rendering through
 Wine may also produce silence. Verify real-time playback with the installed

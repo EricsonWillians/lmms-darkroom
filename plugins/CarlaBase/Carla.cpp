@@ -47,6 +47,7 @@
 #include <QMdiArea>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QSpacerItem>
 #include <QSplitter>
@@ -56,6 +57,7 @@
 #include <QTimerEvent>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cstring>
 
 #include "embed.h"
@@ -409,13 +411,23 @@ void CarlaInstrument::refreshParams(bool init)
 		QList<QString> groups; // used to count no. groups.
 
 		uint32_t paramCount = fDescriptor->get_parameter_count(fHandle);
-		for (uint32_t i=0; i < paramCount; ++i)
+		for (uint32_t i=0; i < paramCount && i < m_paramModels.size(); ++i)
 		{
 			const NativeParameter* paramInfo(fDescriptor->get_parameter_info(fHandle, i));
+			if (paramInfo == nullptr)
+			{
+				continue;
+			}
 
 			m_paramModels[i]->setOutput((paramInfo->hints & NATIVE_PARAMETER_IS_OUTPUT));
 			m_paramModels[i]->setEnabled((paramInfo->hints & NATIVE_PARAMETER_IS_ENABLED));
-			m_paramModels[i]->setValue(fDescriptor->get_parameter_value(fHandle, i));
+			{
+				// Reading the plugin must not send the displayed value back to it.
+				const QSignalBlocker blocker(m_paramModels[i]);
+				m_paramModels[i]->setRange(paramInfo->ranges.min, paramInfo->ranges.max,
+					paramInfo->ranges.step);
+				m_paramModels[i]->setValue(fDescriptor->get_parameter_value(fHandle, i));
+			}
 
 			// Get parameter name
 			QString name = "_NO_NAME_";
@@ -424,25 +436,22 @@ void CarlaInstrument::refreshParams(bool init)
 				name = paramInfo->name;
 			}
 
-			if (paramInfo->groupName != nullptr)
 			{
-				m_paramModels[i]->setGroupName(paramInfo->groupName);
+				const QString groupName = paramInfo->groupName != nullptr
+					? QString::fromUtf8(paramInfo->groupName) : tr("General");
+				m_paramModels[i]->setGroupName(groupName);
 
-				if (m_paramModels[i]->enabled() && !groups.contains(paramInfo->groupName))
+				if (m_paramModels[i]->enabled() && !groups.contains(groupName))
 				{
-					groups.push_back(paramInfo->groupName);
+					groups.push_back(groupName);
 					m_paramGroupCount++;
 				}
-				m_paramModels[i]->setGroupId(groups.indexOf(paramInfo->groupName));
+				m_paramModels[i]->setGroupId(m_paramModels[i]->enabled() ? groups.indexOf(groupName) : 0);
 			}
 
 			completerData.push_back(name);
 
 			m_paramModels[i]->setDisplayName(name);
-			m_paramModels[i]->setRange(paramInfo->ranges.min,
-										paramInfo->ranges.max,
-										paramInfo->ranges.step);
-
 			// Load settings into model.
 			if (init)
 			{
@@ -472,6 +481,10 @@ void CarlaInstrument::clearParamModels()
 
 void CarlaInstrument::paramModelChanged(uint32_t index)
 { // Update Carla param (LMMS -> Carla)
+	if (index >= m_paramModels.size() || fHandle == nullptr)
+	{
+		return;
+	}
 	if (!m_paramModels[index]->isOutput())
 	{
 		if (fDescriptor->set_parameter_value != nullptr)
@@ -481,16 +494,18 @@ void CarlaInstrument::paramModelChanged(uint32_t index)
 		}
 
 		// TODO? Shouldn't Carla be doing this?
+#if !defined(CARLA_OS_LINUX)
 		if (fDescriptor->ui_set_parameter_value != nullptr)
 		{
 			fDescriptor->ui_set_parameter_value(fHandle, index, m_paramModels[index]->value());
 		}
+#endif
 	}
 }
 
 void CarlaInstrument::updateParamModel(uint32_t index)
 { // Called on param changed (Carla -> LMMS)
-	if (fDescriptor->get_parameter_value != nullptr)
+	if (index < m_paramModels.size() && fDescriptor->get_parameter_value != nullptr)
 	{
 		m_paramModels[index]->setValue(
 			fDescriptor->get_parameter_value(fHandle, index)
@@ -642,19 +657,20 @@ CarlaInstrumentView::CarlaInstrumentView(CarlaInstrument* const instrument, QWid
     l->setSpacing(3);
     l->setAlignment(Qt::AlignTop);
 
-    // Show GUI button
+#if !defined(CARLA_OS_LINUX)
+    // Linux uses the in-app parameter editor. Opening Carla can also open
+    // Windows plugin editors through Wine, which may become unresponsive.
     m_toggleUIButton = new QPushButton( tr( "Show GUI" ), this );
     m_toggleUIButton->setCheckable( true );
     m_toggleUIButton->setChecked( false );
     m_toggleUIButton->setIcon( embed::getIconPixmap( "zoom" ) );
     m_toggleUIButton->setFont(adjustedToPixelSize(m_toggleUIButton->font(), SMALL_FONT_SIZE));
-    connect( m_toggleUIButton, SIGNAL( clicked(bool) ), this, SLOT( toggleUI( bool ) ) );
-
     m_toggleUIButton->setToolTip(
             tr("Click here to show or hide the graphical user interface (GUI) of Carla."));
+#endif
 
     // Open params sub window button
-    m_toggleParamsWindowButton = new QPushButton(tr("Params"), this);
+    m_toggleParamsWindowButton = new QPushButton(tr("Parameters"), this);
     m_toggleParamsWindowButton->setIcon(embed::getIconPixmap("controller"));
     m_toggleParamsWindowButton->setCheckable(true);
     m_toggleParamsWindowButton->setFont(adjustedToPixelSize(m_toggleParamsWindowButton->font(), SMALL_FONT_SIZE));
@@ -666,17 +682,19 @@ CarlaInstrumentView::CarlaInstrumentView(CarlaInstrument* const instrument, QWid
 #endif
 
     // Add widgets to layout
-    l->addWidget( m_toggleUIButton );
+    if (m_toggleUIButton != nullptr)
+        l->addWidget(m_toggleUIButton);
     l->addWidget(m_toggleParamsWindowButton);
 
     // Connect signals
-    connect(m_toggleUIButton, SIGNAL(clicked(bool)), this, SLOT(toggleUI(bool)));
+    if (m_toggleUIButton != nullptr)
+        connect(m_toggleUIButton, SIGNAL(clicked(bool)), this, SLOT(toggleUI(bool)));
     connect(instrument, SIGNAL(uiClosed()), this, SLOT(uiClosed()));
 }
 
 CarlaInstrumentView::~CarlaInstrumentView()
 {
-    if (m_toggleUIButton->isChecked())
+    if (m_toggleUIButton != nullptr && m_toggleUIButton->isChecked())
     {
         toggleUI(false);
     }
@@ -692,6 +710,11 @@ CarlaInstrumentView::~CarlaInstrumentView()
 
 void CarlaInstrumentView::toggleUI(bool visible)
 {
+#if defined(CARLA_OS_LINUX)
+    // Keep Wine editors closed. Parameters remain editable in Darkroom.
+    Q_UNUSED(visible);
+    return;
+#else
     if (fHandle != nullptr && fDescriptor->ui_show != nullptr) {
 // TODO: remove when fixed upstream
 // change working path to location of carla.dll to avoid conflict with lmms
@@ -706,11 +729,13 @@ void CarlaInstrumentView::toggleUI(bool visible)
 #endif
         fDescriptor->ui_show(fHandle, visible);
     }
+#endif
 }
 
 void CarlaInstrumentView::uiClosed()
 {
-    m_toggleUIButton->setChecked(false);
+    if (m_toggleUIButton != nullptr)
+        m_toggleUIButton->setChecked(false);
 }
 
 void CarlaInstrumentView::modelChanged()
@@ -730,7 +755,6 @@ void CarlaInstrumentView::toggleParamsWindow()
 	if (!m_paramsSubWindow)
 	{
 		m_paramsView = new CarlaParamsView(this, m_parent);
-		connect(m_paramsSubWindow, SIGNAL(uiClosed()), this, SLOT(paramsUiClosed()));
 	}
 	else
 	{
@@ -870,6 +894,8 @@ CarlaParamsView::CarlaParamsView(CarlaInstrumentView* const instrumentView, QWid
 	auto win = new CarlaParamsSubWindow(getGUI()->mainWindow()->workspace()->viewport(),
 		Qt::SubWindow | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowSystemMenuHint);
 	m_carlaInstrumentView->m_paramsSubWindow = getGUI()->mainWindow()->workspace()->addSubWindow(win);
+	m_carlaInstrumentView->m_paramsSubWindow->setAttribute(Qt::WA_DeleteOnClose, false);
+	connect(win, SIGNAL(uiClosed()), m_carlaInstrumentView, SLOT(paramsUiClosed()));
 	m_carlaInstrumentView->m_paramsSubWindow->setSizePolicy(
 		QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
 	m_carlaInstrumentView->m_paramsSubWindow->setMinimumHeight(200);
@@ -904,11 +930,8 @@ CarlaParamsView::~CarlaParamsView()
 
 	m_carlaInstrumentView->m_paramsView = nullptr;
 
-	// Clear models
-	if (!m_carlaInstrument->m_paramModels.empty())
-	{
-		m_carlaInstrument->clearParamModels();
-	}
+	// The instrument owns the models. Keep them alive for automation and
+	// for the next time the parameter window is opened.
 }
 
 void CarlaParamsView::clearFilterText()
@@ -920,20 +943,22 @@ void CarlaParamsView::filterKnobs()
 {
 	clearKnobs(); // Remove all knobs from the layout.
 
-	if (!m_carlaInstrument->m_paramGroupCount)
+	const int groupIndex = m_groupFilterCombo->currentIndex();
+	if (!m_carlaInstrument->m_paramGroupCount || groupIndex < 0 ||
+		groupIndex >= m_maxKnobWidthPerGroup.size())
 	{
 		return;
 	}
 
 	// Calc how many knobs will fit horizontal in the params window.
-	uint16_t maxKnobWidth = m_maxKnobWidthPerGroup[m_groupFilterCombo->currentIndex()];
+	uint16_t maxKnobWidth = m_maxKnobWidthPerGroup[groupIndex];
 	maxKnobWidth += m_inputScrollAreaLayout->spacing();
 	if (!maxKnobWidth)
 	{
 		// Prevent possible division by zero.
 		return;
 	}
-	m_maxColumns = m_inputScrollArea->width() / maxKnobWidth;
+	m_maxColumns = std::max(1, m_inputScrollArea->width() / maxKnobWidth);
 
 	QString text = m_paramsFilterLineEdit->text();
 	for (uint32_t i = 0; i < m_knobs.size(); ++i)
@@ -999,7 +1024,7 @@ void CarlaParamsView::refreshKnobs()
 	m_maxKnobWidthPerGroup.reserve(m_carlaInstrument->m_paramGroupCount);
 	for (uint8_t i = 0; i < m_carlaInstrument->m_paramGroupCount; i++)
 	{
-		m_maxKnobWidthPerGroup[i] = 0;
+		m_maxKnobWidthPerGroup.append(0);
 	}
 
 	if (m_carlaInstrument->m_paramModels.empty()) { return; }

@@ -10,6 +10,12 @@ export DARKROOM_CARLA_BRIDGE_DIR="$base"
 export WINEDLLPATH="$base${WINEDLLPATH:+:$WINEDLLPATH}"
 export WINEPREFIX="${DARKROOM_WINEPREFIX:-$HOME/.local/share/lmms-darkroom/wine}"
 
+# Keep Wine's debugger from opening a modal window if a bridge faults.
+# Wine still reports the fault in the terminal.
+if [[ "${WINEDLLOVERRIDES:-}" != *winedbg* ]]; then
+  export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}winedbg.exe=d"
+fi
+
 # Carla 2.5 uses X11 window IDs to attach Wine plugin editors. Qt's
 # Wayland window IDs are not X11 windows and can crash Carla on Show GUI.
 if [[ -n "${DISPLAY:-}" && ( "${XDG_SESSION_TYPE:-}" == wayland || -n "${WAYLAND_DISPLAY:-}" ) ]]; then

@@ -322,7 +322,7 @@ private:
     QMdiSubWindow* m_paramsSubWindow;
     CarlaParamsView* m_paramsView;
 
-    QPushButton* m_toggleUIButton;
+    QPushButton* m_toggleUIButton = nullptr;
     QPushButton* m_toggleParamsWindowButton;
 
     friend class CarlaParamsView;
